@@ -1,0 +1,30 @@
+name: Gold auto post
+on:
+  schedule:
+    # Every 5 min, Mon-Fri 09:02-17:57 Bangkok time (= 02:02-10:57 UTC)
+    - cron: "2-59/5 2-10 * * 1-5"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: gold-auto
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install fonts and Python packages
+        run: |
+          sudo apt-get install -y fonts-noto-core fonts-roboto
+          pip install pillow requests
+      - name: Check price and post if changed
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          TZ: Asia/Bangkok
+        run: python3 gold_auto_post.py --post
+      - name: Save last announcement (prevents duplicate posts)
+        run: |
+          git config user.name "gold-auto"
+          git config user.email "gold-auto@users.noreply.github.com"
+          git add gold_state.json || true
+          git diff --cached --quiet || (git commit -m "gold state" && git push)
