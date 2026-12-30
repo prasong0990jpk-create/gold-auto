@@ -13,11 +13,48 @@ import argparse, json, os, re, sys
 from datetime import datetime
 
 SOURCE_URL = "https://classic.goldtraders.or.th/default.aspx"
+API_URL = "https://api.chnwt.dev/thai-gold-api/latest"
+HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/131.0.0.0 Safari/537.36"),
+    "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+    "Accept-Language": "th-TH,th;q=0.9,en;q=0.8",
+}
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_state.json")
 OUT_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_latest.png")
 LOGO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_logo.jpg")
 PAGE_NAME = "ราคาทองคำวันนี้ Gold Price Today"
 PAGE_HANDLE = "@ThaiGoldPriceToday"
+
+THAI_MONTHS = {"มกราคม":1,"กุมภาพันธ์":2,"มีนาคม":3,"เมษายน":4,"พฤษภาคม":5,
+               "มิถุนายน":6,"กรกฎาคม":7,"สิงหาคม":8,"กันยายน":9,"ตุลาคม":10,
+               "พฤศจิกายน":11,"ธันวาคม":12,
+               "ม.ค.":1,"ก.พ.":2,"มี.ค.":3,"เม.ย.":4,"พ.ค.":5,"มิ.ย.":6,
+               "ก.ค.":7,"ส.ค.":8,"ก.ย.":9,"ต.ค.":10,"พ.ย.":11,"ธ.ค.":12}
+
+def parse_thai_date(text):
+    """'29 ธันวาคม 2569' or '2026-12-29' -> '2026-12-29'. None if not found."""
+    if not text:
+        return None
+    text = str(text)
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if m:
+        y, mo, d = (int(x) for x in m.groups())
+        if y > 2400:
+            y -= 543
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+    m = re.search(r"(\d{1,2})\s+(" + "|".join(re.escape(k) for k in THAI_MONTHS) +
+                  r")\s+(\d{4})", text)
+    if m:
+        d, mo, y = int(m.group(1)), THAI_MONTHS[m.group(2)], int(m.group(3))
+        if y > 2400:
+            y -= 543
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+    return None
+
+def today_bangkok():
+    return datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Bangkok")).strftime("%Y-%m-%d")
 
 def parse_gta(html):
     text = re.sub(r"<[^>]+>", " ", html)
@@ -35,19 +72,77 @@ def parse_gta(html):
         raise ValueError(f"Suspicious jewelry gap {jew_sell-bar_sell}. Do not post.")
     m_time = re.search(r"เวลา\s*(\d{1,2}[:.]\d{2})", text)
     return {
-        "date": datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Bangkok")).strftime("%Y-%m-%d"),
+        "date": parse_thai_date(text) or today_bangkok(),
         "announce_no": int(m_no.group(1)),
         "time": m_time.group(1).replace(".", ":") if m_time else datetime.now().strftime("%H:%M"),
         "bar_buy": bar_buy, "bar_sell": bar_sell,
         "jew_buy": jew_buy, "jew_sell": jew_sell,
     }
 
-def fetch_price():
+def _num(v):
+    if v is None or str(v).strip() in ("", "-", "null"):
+        raise ValueError("Empty price field")
+    return float(str(v).replace(",", "").strip())
+
+def _validate(p):
+    if not (100 <= p["bar_sell"] - p["bar_buy"] <= 400):
+        raise ValueError(f"Suspicious bar spread {p['bar_sell']-p['bar_buy']}. Do not post.")
+    if not (500 <= p["jew_sell"] - p["bar_sell"] <= 1200):
+        raise ValueError(f"Suspicious jewelry gap {p['jew_sell']-p['bar_sell']}. Do not post.")
+    return p
+
+def parse_api_payload(data):
+    """api.chnwt.dev/thai-gold-api/latest JSON -> same dict as parse_gta.
+    Defensive about key names and string/number values; fields can be
+    empty before the day's first announcement, which raises -> fallback."""
+    resp = data.get("response") or data
+    price = resp.get("price") or {}
+    def pick(d, keys):
+        for k in keys:
+            if isinstance(d.get(k), dict):
+                return d[k]
+        return {}
+    bar = pick(price, ["gold_bar", "goldBar", "bar"])
+    jew = pick(price, ["gold", "jewelry", "ornament", "gold_jewelry"])
+    stamp = " ".join(str(resp.get(k, "")) for k in ("update_time", "updateTime", "time"))
+    m_no = re.search(r"ครั้งที่\s*(\d+)", stamp)
+    m_time = re.search(r"(\d{1,2})[:.](\d{2})", stamp)
+    if not m_no or not m_time:
+        raise ValueError(f"API stamp not understood: {stamp!r}")
+    return _validate({
+        "date": parse_thai_date(resp.get("date")) or today_bangkok(),
+        "announce_no": int(m_no.group(1)),
+        "time": f"{int(m_time.group(1))}:{m_time.group(2)}",
+        "bar_buy": _num(bar.get("buy")), "bar_sell": _num(bar.get("sell")),
+        "jew_buy": _num(jew.get("buy")), "jew_sell": _num(jew.get("sell")),
+    })
+
+def fetch_api():
     import requests
-    r = requests.get(SOURCE_URL, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+    r = requests.get(API_URL, timeout=20, headers=HEADERS)
+    r.raise_for_status()
+    return parse_api_payload(r.json())
+
+def fetch_gta():
+    import requests
+    r = requests.get(SOURCE_URL, timeout=20, headers=HEADERS)
     r.raise_for_status()
     r.encoding = r.apparent_encoding or "utf-8"
     return parse_gta(r.text)
+
+def fetch_price():
+    # GTA site answers 403 to datacenter IPs (GitHub Actions), so the
+    # JSON mirror goes first and the association page is the fallback.
+    errors = []
+    for name, fn in (("api", fetch_api), ("gta", fetch_gta)):
+        try:
+            p = fn()
+            print(f"Price source: {name} {p['date']} #{p['announce_no']} {p['time']}")
+            return p
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+            print(f"Fetch via {name} failed: {e}")
+    raise RuntimeError("All price sources failed: " + " | ".join(errors))
 
 def fmt(n):
     return f"{n:,.0f}" if float(n).is_integer() else f"{n:,.2f}"
@@ -234,11 +329,20 @@ def main():
         print("image:", draw_image(p, diff))
         return
 
-    p = fetch_price()
-    # Guard: before today's first announcement the page still shows yesterday's
-    # last one (announcement time later than now). Never post that as new.
+    try:
+        p = fetch_price()
+    except Exception as e:
+        # Transient source failure: exit clean, next scheduled run retries.
+        print(f"FETCH FAILED: {e}. Do nothing, retry next run.")
+        return
+    # Guard: before today's first announcement sources still show
+    # yesterday's last one. Never post that as new.
     from zoneinfo import ZoneInfo
     now = datetime.now(ZoneInfo("Asia/Bangkok"))
+    if p["date"] != now.strftime("%Y-%m-%d"):
+        print(f"Stale announcement date {p['date']} #{p['announce_no']} {p['time']} "
+              f"(today {now:%Y-%m-%d} Bangkok). Do nothing.")
+        return
     ah, am = [int(x) for x in p["time"].split(":")]
     if ah * 60 + am > now.hour * 60 + now.minute + 20:
         print(f"Stale announcement {p['time']} (now {now:%H:%M} Bangkok). Do nothing.")
