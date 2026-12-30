@@ -156,10 +156,8 @@ def make_caption(p, diff):
         head = "🟡 ทองคงที่"
     return (f"{head}\n"
             f"ประกาศครั้งที่ {p['announce_no']} เวลา {p['time']} น.\n"
-            f"ทองรูปพรรณ ขายออก {fmt(p['jew_sell'])} บาท\n"
-            f"ทองแท่ง รับซื้อ {fmt(p['bar_buy'])} บาท\n"
             f"ทองแท่ง ขายออก {fmt(p['bar_sell'])} บาท\n"
-            f"ทองรูปพรรณ รับซื้อ {fmt(p['jew_buy'])} บาท\n"
+            f"ทองแท่ง รับซื้อ {fmt(p['bar_buy'])} บาท\n"
             f"อ้างอิง สมาคมค้าทองคำ ราคาไม่รวมค่ากำเหน็จ\n"
             f"{PAGE_HANDLE}\n#ราคาทองวันนี้ #ราคาทอง #ทองคำ")
 
@@ -258,8 +256,8 @@ def draw_image(p, diff, out=OUT_IMAGE):
     draw_mixed(324, 148, "ราคาทองคำวันนี้", 76, GOLD, True)
     draw_mixed(324, 204, "GOLD PRICE TODAY", 44, PALE, True)
     draw_mixed(324, 260, f"ครั้งที่ {p['announce_no']}  |  เวลา {p['time']} น.", 42, WHITE, True)
-    center(374, "ทองรูปพรรณ ขายออก", 56, PALE)
-    center(572, fmt(p['jew_sell']), 215, GOLD, True)
+    center(374, "ทองแท่ง ขายออก", 56, PALE)
+    center(572, fmt(p['bar_sell']), 215, GOLD, True)
     center(640, "บาท / บาททองคำ", 44, (200, 200, 210))
     if diff > 0:
         badge, bg, up = f"ขึ้น {fmt(diff)} บาท", (18, 120, 62), True
@@ -276,15 +274,10 @@ def draw_image(p, diff, out=OUT_IMAGE):
         pts = [(tx, cy+14), (tx+36, cy+14), (tx+18, cy-16)] if up else [(tx, cy-14), (tx+36, cy-14), (tx+18, cy+16)]
         d.polygon(pts, fill=WHITE); tx += 64
     draw_mixed(tx, 746, badge, 52, WHITE, True)
-    rows = [("ทองแท่ง รับซื้อ", fmt(p['bar_buy'])),
-            ("ทองแท่ง ขายออก", fmt(p['bar_sell'])),
-            ("ทองรูปพรรณ รับซื้อ", fmt(p['jew_buy']))]
-    y = 842
-    for label, val in rows:
-        d.rounded_rectangle([90, y, W-90, y+92], radius=24, fill=(28, 32, 48))
-        draw_mixed(130, y+62, label, 44, (220, 220, 230))
-        right(W-130, y+62, val, 52, WHITE, True)
-        y += 110
+    # Only gold bar prices are shown: sell big above, buy in one panel below.
+    d.rounded_rectangle([90, 842, W-90, 1132], radius=32, fill=(28, 32, 48))
+    center(932, "ทองแท่ง รับซื้อ", 52, PALE)
+    center(1078, fmt(p['bar_buy']), 120, WHITE, True)
     center(1252, "อ้างอิง สมาคมค้าทองคำ | ไม่รวมค่ากำเหน็จ", 36, MUTED)
     img.save(out)
     return out
