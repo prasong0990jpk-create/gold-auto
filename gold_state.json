@@ -1,11 +1,11 @@
 {
   "last": {
-    "date": "2026-12-31",
-    "announce_no": 35,
-    "time": "17:18",
-    "bar_buy": 57300.0,
-    "bar_sell": 57500.0,
-    "jew_buy": 56152.64,
-    "jew_sell": 58300.0
+    "date": "2027-01-01",
+    "announce_no": 1,
+    "time": "9:01",
+    "bar_buy": 57600.0,
+    "bar_sell": 57800.0,
+    "jew_buy": 56440.68,
+    "jew_sell": 58600.0
   }
 }
